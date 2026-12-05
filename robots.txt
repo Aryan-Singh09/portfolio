@@ -1,0 +1,6 @@
+# Search engines may crawl the whole site.
+# The client area (/dashboard) is kept out of results by its own noindex tag.
+User-agent: *
+Allow: /
+
+Sitemap: https://aryan-singh.pages.dev/sitemap.xml

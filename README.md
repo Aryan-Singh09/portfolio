@@ -19,6 +19,8 @@ supabase/schema.sql database tables and access rules
 supabase/functions/razorpay/index.ts
                     server function that talks to Razorpay
 img/                your photos and project screenshots
+robots.txt, sitemap.xml
+                    tell search engines which pages to list
 ```
 
 ## Run it locally
@@ -149,6 +151,20 @@ Clients pay you from their dashboard by card, UPI, netbanking or wallet. Razorpa
 - https://aryan-singh.pages.dev/contact
 
 They're drafts written for a student freelancer. Read them and change anything that doesn't match how you work. They aren't legal advice.
+
+## 5. Show up on Google
+
+The site already has what Google needs: page titles and descriptions, `robots.txt`, `sitemap.xml`, canonical links and profile data (your name, photo, city and social links) in `index.html`. The client area is marked `noindex`, so it never appears in results.
+
+To get listed faster and see how people find you:
+
+1. Open [Google Search Console](https://search.google.com/search-console) and sign in with your Google account.
+2. **Add property → URL prefix**: `https://aryan-singh.pages.dev/`.
+3. Choose the **HTML tag** method and copy the `<meta name="google-site-verification" ...>` tag. Add it to the `<head>` of `index.html` (next to the other `<meta>` tags), publish, then click **Verify**. Keep the tag there: removing it un-verifies the site.
+4. **Sitemaps** → enter `sitemap.xml` → **Submit**.
+5. **URL inspection** → paste `https://aryan-singh.pages.dev/` → **Request indexing**.
+
+A new site usually appears within a few days to a couple of weeks. Searching your name finds it fastest when other places link to it: put the link on your GitHub profile, LinkedIn and Instagram bio. When you change a page, update its `<lastmod>` date in `sitemap.xml`.
 
 ## Credits
 
