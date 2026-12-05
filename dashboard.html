@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Client area | Aryan Singh</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#050505">
+<script>(function(){try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})();</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Instrument+Serif:ital@0;1&family=Mynerve&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/portal.css">
+</head>
+<body class="portal">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M20.5 13.6A8.5 8.5 0 1 1 10.4 3.5a6.6 6.6 0 0 0 10.1 10.1z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M8 7h9v9"/></symbol>
+</svg>
+
+<header class="p-top">
+  <a class="p-brand" href="index.html"><span class="brand-mark" id="pInitial">A</span><span class="p-brand-name"><span id="pName">Aryan Singh</span> <span class="p-brand-sub">· Client area</span></span></a>
+  <div class="p-user">
+    <button class="icon-btn theme-btn" id="themeBtn" aria-label="Switch to light theme"><svg class="ic-sun"><use href="#i-sun"/></svg><svg class="ic-moon"><use href="#i-moon"/></svg></button>
+    <span class="p-chip" id="pChip" hidden><span class="avatar" id="pAvatar"></span><span class="p-chip-text"><b id="pUser"></b><small id="pRole"></small></span></span>
+    <button class="pill-btn" id="signOut" hidden>Sign out</button>
+  </div>
+</header>
+
+<div class="p-shell" id="pShell" hidden>
+  <nav class="p-nav" id="pNav" aria-label="Dashboard"></nav>
+  <main class="p-main" id="pMain" tabindex="-1"></main>
+</div>
+
+<div class="gate" id="gate" hidden></div>
+
+<div class="demo-banner" id="demoBanner" hidden>
+  <span><b>Demo mode</b> · sample data, nothing is saved</span>
+  <span class="demo-switch"><a href="dashboard.html?demo=client" id="demoClient">Client view</a><a href="dashboard.html?demo=admin" id="demoAdmin">Admin view</a></span>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/content.js"></script>
+<script src="js/config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="js/supa.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="js/portal.js"></script>
+</body>
+</html>
