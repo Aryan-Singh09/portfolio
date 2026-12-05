@@ -5,14 +5,19 @@ A one-page student-developer portfolio with a client area. Plain HTML, CSS and J
 ```
 index.html          public site
 dashboard.html      client + admin area
+terms.html, privacy.html, refunds.html, delivery.html, pricing.html, contact.html
+                    policy pages (Razorpay asks for these)
 css/styles.css      colours (dark + light), layout, every section
 css/portal.css      dashboard layout
+css/legal.css       policy pages
 js/content.js       ← YOUR CONTENT: edit this file
 js/config.js        Supabase + Formspree keys, currency
 js/supa.js          shared Supabase client
 js/main.js          renders content.js, all interactions and motion
-js/portal.js        sign-in, dashboards, chat, cost estimator
+js/portal.js        sign-in, dashboards, chat, cost estimator, payments
 supabase/schema.sql database tables and access rules
+supabase/functions/razorpay/index.ts
+                    server function that talks to Razorpay
 img/                your photos and project screenshots
 ```
 
@@ -86,12 +91,12 @@ To go live:
 
 ## 3. Publish (Cloudflare Pages)
 
-The site is live at **https://aryan-singh.pages.dev**, on the Cloudflare Pages project `aryan-singh`. There's no build step. Only the website files are uploaded: `index.html`, `dashboard.html`, `404.html`, `_headers`, `css/`, `js/` and `img/`.
+The site is live at **https://aryan-singh.pages.dev**, on the Cloudflare Pages project `aryan-singh`. There's no build step. Only the website files are uploaded: the `.html` pages, `_headers`, `css/`, `js/` and `img/`. The README, `supabase/` and git files stay off the site.
 
 To publish changes, run this from the folder that contains `portfolio/`:
 
 ```bash
-rm -rf site && mkdir site && rsync -a --exclude .DS_Store --exclude .gitkeep portfolio/{index.html,dashboard.html,404.html,_headers,css,js,img} site/
+rm -rf site && mkdir site && rsync -a --exclude .git --exclude .gitignore --exclude README.md --exclude supabase --exclude .DS_Store portfolio/ site/
 npx wrangler@4.171.0 pages deploy site --project-name aryan-singh --branch main
 ```
 
@@ -99,6 +104,51 @@ npx wrangler@4.171.0 pages deploy site --project-name aryan-singh --branch main
 - **`_headers`:** adds standard browser security headers and keeps the client area out of search results.
 - **Supabase:** in **Authentication → URL Configuration**, set *Site URL* to `https://aryan-singh.pages.dev` and add `https://aryan-singh.pages.dev/**` to *Redirect URLs*.
 - **Clean links:** Cloudflare serves `dashboard.html` at `/dashboard`.
+
+## 4. Take payments (Razorpay)
+
+Clients pay you from their dashboard by card, UPI, netbanking or wallet. Razorpay collects the money and pays it into your bank account, usually within a few working days, minus its fee (about 2% + GST per payment on the standard plan).
+
+**How it works**
+
+- **You:** in the admin dashboard, open **Payments** and request a payment on a project, e.g. "Advance (50%)", ₹5,000. Every project card also has a **Request a payment** link.
+- **Your client:** sees **Pay ₹5,000** on their overview, their project and their Payments page. It opens Razorpay's payment window, where they choose card, UPI, netbanking or wallet.
+- **Marked paid automatically:** the server function asks Razorpay whether the money arrived and records the method and Razorpay payment ID. A webhook also catches payments where the client closed the tab straight after paying.
+- **Cash or bank transfer:** use **Mark paid by hand**.
+- **Safety:** the amount always comes from the database, never from the browser. Your Razorpay secret lives only in Supabase. Card, UPI and bank details are entered in Razorpay's window and never reach this site.
+
+**Set it up (test mode first, no KYC needed)**
+
+1. **Database.** Run the updated `supabase/schema.sql` in the SQL Editor again. It adds the `payments` table and its access rules, and is safe to re-run.
+2. **Razorpay account.** Sign up at razorpay.com. As a student freelancer, pick the **Unregistered** business type and use your own PAN and bank account for KYC. You can test before KYC is approved.
+3. **Test keys.** In the Razorpay Dashboard, switch to **Test mode**, then **Account & Settings → API Keys → Generate key**. Keep the *Key Secret* private: never put it in the site or in chat.
+4. **Server function.** In Supabase, go to **Edge Functions → Deploy a new function → Via editor**. Name it `razorpay`, paste all of `supabase/functions/razorpay/index.ts` and deploy. Then, in the function's **Details / Settings**, turn **off** "Verify JWT" (Enforce JWT verification). The function checks sign-ins itself, and Razorpay's webhook can't send one.
+   With the Supabase CLI instead: `npx supabase functions deploy razorpay --no-verify-jwt --project-ref mfajpamytpruqipnygnv`.
+5. **Secrets.** In **Edge Functions → Secrets**, add:
+   - `RAZORPAY_KEY_ID`: the Key ID (`rzp_test_…`)
+   - `RAZORPAY_KEY_SECRET`: the Key Secret
+   - `RAZORPAY_WEBHOOK_SECRET`: a long random password you make up, used again in step 6
+6. **Webhook.** In Razorpay, go to **Account & Settings → Webhooks → Add new webhook**:
+   - URL: `https://mfajpamytpruqipnygnv.supabase.co/functions/v1/razorpay`
+   - Secret: the same `RAZORPAY_WEBHOOK_SECRET`
+   - Events: `payment.captured` and `order.paid`
+7. **Test.** As admin, request a small payment on a test project. Sign in as that client and pay it with one of Razorpay's test cards or test UPI IDs, listed in Razorpay's "Test card details" docs. It should turn **Paid** in both dashboards.
+
+**Go live** after Razorpay approves your KYC:
+
+1. Generate **live** keys and replace `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in Supabase.
+2. Add the same webhook again in **Live mode** with a new secret, and update `RAZORPAY_WEBHOOK_SECRET`.
+
+**Policy pages.** Razorpay asks for these during activation:
+
+- https://aryan-singh.pages.dev/terms
+- https://aryan-singh.pages.dev/privacy
+- https://aryan-singh.pages.dev/refunds
+- https://aryan-singh.pages.dev/delivery
+- https://aryan-singh.pages.dev/pricing
+- https://aryan-singh.pages.dev/contact
+
+They're drafts written for a student freelancer. Read them and change anything that doesn't match how you work. They aren't legal advice.
 
 ## Credits
 

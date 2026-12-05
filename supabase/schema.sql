@@ -86,11 +86,43 @@ create table if not exists public.messages (
   body       text not null check (char_length(body) between 1 and 2000)
 );
 
+-- ---------- payments: what a client owes on a project, paid through Razorpay ----------
+-- amounts are stored in paise (₹1 = 100), the unit Razorpay uses
+create table if not exists public.payments (
+  id                  bigint generated always as identity primary key,
+  created_at          timestamptz not null default now(),
+  project_id          bigint not null references public.projects (id) on delete cascade,
+  description         text not null check (char_length(description) between 1 and 160),
+  amount              int  not null check (amount between 100 and 50000000),
+  status              text not null default 'due' check (status in ('due', 'paid', 'cancelled')),
+  method              text check (method is null or char_length(method) <= 40),
+  razorpay_order_id   text unique,
+  razorpay_payment_id text unique,
+  amount_paid         int,
+  paid_at             timestamptz
+);
+
+-- stamp the time when a payment becomes paid (also when you mark one paid by hand)
+create or replace function public.stamp_paid_at()
+returns trigger language plpgsql as $$
+begin
+  if new.status = 'paid' and old.status is distinct from 'paid' and new.paid_at is null then
+    new.paid_at := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists payments_paid_at on public.payments;
+create trigger payments_paid_at
+  before update on public.payments
+  for each row execute function public.stamp_paid_at();
+
 create index if not exists enquiries_email_idx on public.enquiries (lower(email));
 create index if not exists projects_client_idx on public.projects (client_id);
 create index if not exists projects_email_idx  on public.projects (lower(client_email));
 create index if not exists updates_project_idx on public.project_updates (project_id);
 create index if not exists messages_client_idx on public.messages (client_id, created_at);
+create index if not exists payments_project_idx on public.payments (project_id);
 
 -- =============================================================
 -- Row-level security: clients only ever see their own rows
@@ -100,6 +132,7 @@ alter table public.enquiries       enable row level security;
 alter table public.projects        enable row level security;
 alter table public.project_updates enable row level security;
 alter table public.messages        enable row level security;
+alter table public.payments        enable row level security;
 
 -- Table access for the website's public key. Newer Supabase projects
 -- don't grant this automatically, and older ones grant everything, so
@@ -107,7 +140,7 @@ alter table public.messages        enable row level security;
 -- decide which rows each person can see or change.
 grant usage on schema public to anon, authenticated;
 revoke all on public.profiles, public.enquiries, public.projects,
-              public.project_updates, public.messages from anon, authenticated;
+              public.project_updates, public.messages, public.payments from anon, authenticated;
 
 grant insert on public.enquiries to anon;                       -- the public enquiry form
 grant select on public.profiles to authenticated;
@@ -115,6 +148,14 @@ grant update (full_name, organisation, phone) on public.profiles to authenticate
 grant select, insert, update, delete on public.enquiries, public.projects,
                                         public.project_updates to authenticated;
 grant select, insert on public.messages to authenticated;
+grant select, delete on public.payments to authenticated;
+grant insert (project_id, description, amount) on public.payments to authenticated;   -- only you, see the policies
+grant update (description, amount, status, method) on public.payments to authenticated; -- never the Razorpay ids
+
+-- the Razorpay server function (supabase/functions/razorpay) uses the secret key,
+-- which acts as service_role: it reads payments and marks them paid
+grant usage on schema public to service_role;
+grant select, update on public.payments to service_role;
 grant execute on function public.is_admin(), public.my_email() to authenticated;
 
 -- profiles
@@ -170,6 +211,26 @@ drop policy if exists "send in own thread or admin" on public.messages;
 create policy "send in own thread or admin" on public.messages
   for insert to authenticated
   with check (sender_id = auth.uid() and (client_id = auth.uid() or public.is_admin()));
+
+-- payments: clients see the ones on their own projects; only you create or change them.
+-- They are marked paid by the Razorpay server function, never by the browser.
+drop policy if exists "read own payments or admin" on public.payments;
+create policy "read own payments or admin" on public.payments
+  for select to authenticated
+  using (public.is_admin() or exists (
+    select 1 from public.projects p
+    where p.id = project_id and (p.client_id = auth.uid() or lower(p.client_email) = public.my_email())
+  ));
+drop policy if exists "admin creates payments" on public.payments;
+create policy "admin creates payments" on public.payments
+  for insert to authenticated with check (public.is_admin() and status = 'due');
+drop policy if exists "admin changes unpaid payments" on public.payments;
+create policy "admin changes unpaid payments" on public.payments
+  for update to authenticated
+  using (public.is_admin() and status <> 'paid') with check (public.is_admin());
+drop policy if exists "admin deletes unpaid payments" on public.payments;
+create policy "admin deletes unpaid payments" on public.payments
+  for delete to authenticated using (public.is_admin() and status <> 'paid');
 
 -- live chat
 do $$

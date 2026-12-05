@@ -22,9 +22,13 @@
   const money = n => CUR + Math.round(n).toLocaleString(CUR === '₹' ? 'en-IN' : undefined);
   const initials = s => String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
   const firstName = s => String(s || '').trim().split(/\s+/)[0] || '';
-  const LABEL = { new: 'New', reviewing: 'Reviewing', accepted: 'Accepted', declined: 'Declined', done: 'Done', planning: 'Planning', in_progress: 'In progress', review: 'In review', delivered: 'Delivered', paused: 'Paused' };
+  const LABEL = { new: 'New', reviewing: 'Reviewing', accepted: 'Accepted', declined: 'Declined', done: 'Done', planning: 'Planning', in_progress: 'In progress', review: 'In review', delivered: 'Delivered', paused: 'Paused', due: 'Due', paid: 'Paid', cancelled: 'Cancelled' };
   const statusPill = s => `<span class="status ${esc(s)}">${esc(LABEL[s] || s)}</span>`;
   const PRICING = S.pricing || { services: [], addons: [], rush: 0 };
+  /* payments are stored in paise (₹1 = 100), the unit Razorpay uses */
+  const inr = paise => '₹' + (Number(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: Number(paise) % 100 ? 2 : 0, maximumFractionDigits: 2 });
+  const METHOD = { upi: 'UPI', card: 'Card', netbanking: 'Netbanking', wallet: 'Wallet', emi: 'EMI', paylater: 'Pay later', offline: 'Recorded by hand' };
+  const sumPaise = rows => rows.reduce((t, r) => t + Number(r.status === 'paid' ? (r.amount_paid || r.amount) : r.amount), 0);
 
   /* ---------------- cost estimate (pure, testable) ---------------- */
   function estimate(serviceId, pages, addonIds, rush, pricing = PRICING) {
@@ -105,6 +109,12 @@
       { id: 4, created_at: ago(1), client_id: 'c2', sender_id: 'c2', body: 'Our menu prices changed, sending the new list.' },
       { id: 5, created_at: ago(0.9), client_id: 'c2', sender_id: 'a1', body: 'Got it, I\'ll update them today.' }
     ];
+    const payments = [
+      { id: 1, created_at: ago(16), project_id: 1, description: 'Advance (50%)', amount: 600000, status: 'paid', method: 'upi', razorpay_payment_id: 'pay_DEMOSAMPLE01', amount_paid: 600000, paid_at: ago(15.8) },
+      { id: 2, created_at: ago(1), project_id: 1, description: 'Final payment (50%)', amount: 600000, status: 'due' },
+      { id: 3, created_at: ago(2), project_id: 2, description: 'Full payment', amount: 400000, status: 'due' },
+      { id: 4, created_at: ago(36), project_id: 3, description: 'Full payment', amount: 650000, status: 'paid', method: 'card', razorpay_payment_id: 'pay_DEMOSAMPLE04', amount_paid: 650000, paid_at: ago(26) }
+    ];
     const me = role === 'admin' ? admin : clients[0];
     const profiles = [admin, ...clients];
     const subs = new Set();
@@ -141,11 +151,31 @@
       subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
       async updateProfile(patch) { Object.assign(me, patch); },
       async createEnquiry(d) { enquiries.unshift({ id: ++nextId, created_at: stamp(), user_id: me.id, status: 'new', ...d }); },
+      async payments() {
+        return clone(payments.map(x => { const pr = find(projects, x.project_id); return { ...x, projects: pr && mineP(pr) ? { title: pr.title, client_email: pr.client_email } : null }; })
+          .filter(x => x.projects)).sort(byNew);
+      },
+      async createPayment(d) { payments.unshift({ id: ++nextId, created_at: stamp(), status: 'due', method: null, ...d }); },
+      async updatePayment(id, patch) { const x = find(payments, id); Object.assign(x, patch); if (patch.status === 'paid') x.paid_at = stamp(); },
+      async deletePayment(id) { payments.splice(payments.findIndex(x => x.id === id), 1); },
+      async payDemo(id) { Object.assign(find(payments, id), { status: 'paid', method: 'upi', razorpay_payment_id: 'pay_DEMO' + (++nextId), amount_paid: find(payments, id).amount, paid_at: stamp() }); },
       async signOut() { location.href = 'index.html'; }
     };
   }
 
   /* ---------------- live data (Supabase) ---------------- */
+  /* calls the Razorpay server function in supabase/functions/razorpay */
+  async function razorpayFn(sb, body) {
+    const { data, error } = await sb.functions.invoke('razorpay', { body });
+    if (!error) return data;
+    let msg = 'Payments are not set up yet.';
+    const res = error.context;
+    if (res && typeof res.json === 'function' && res.status !== 404) {
+      try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e) { msg = error.message || msg; }
+    }
+    throw new Error(msg);
+  }
+
   function makeLive(sb, me) {
     const q = async p => { const { data, error } = await p; if (error) throw error; return data; };
     return {
@@ -173,6 +203,12 @@
       },
       updateProfile: patch => q(sb.from('profiles').update(patch).eq('id', me.id)),
       createEnquiry: d => q(sb.from('enquiries').insert({ ...d, user_id: me.id })),
+      payments: () => q(sb.from('payments').select('*, projects(title, client_email)').order('created_at', { ascending: false })),
+      createPayment: d => q(sb.from('payments').insert(d)),
+      updatePayment: (id, patch) => q(sb.from('payments').update(patch).eq('id', id)),
+      deletePayment: id => q(sb.from('payments').delete().eq('id', id)),
+      createOrder: id => razorpayFn(sb, { action: 'order', payment_id: id }),
+      verifyPayment: resp => razorpayFn(sb, { action: 'verify', ...resp }),
       async signOut() { await sb.auth.signOut(); location.href = 'index.html'; }
     };
   }
@@ -181,8 +217,8 @@
   let api = null, chart = null, unsub = null, renderToken = 0;
   const main = $('#pMain'), nav = $('#pNav');
   const NAV = {
-    client: [['overview', 'Overview'], ['projects', 'Work progress'], ['enquiries', 'My enquiries'], ['estimator', 'Cost estimator'], ['messages', 'Talk to me'], ['profile', 'My profile']],
-    admin: [['overview', 'Overview'], ['enquiries', 'Enquiries'], ['projects', 'Projects'], ['messages', 'Chat with clients'], ['profile', 'My profile']]
+    client: [['overview', 'Overview'], ['projects', 'Work progress'], ['payments', 'Payments'], ['enquiries', 'My enquiries'], ['estimator', 'Cost estimator'], ['messages', 'Talk to me'], ['profile', 'My profile']],
+    admin: [['overview', 'Overview'], ['enquiries', 'Enquiries'], ['projects', 'Projects'], ['payments', 'Payments'], ['messages', 'Chat with clients'], ['profile', 'My profile']]
   };
 
   function showGate(kind, err) {
@@ -212,6 +248,7 @@
     nav.innerHTML = NAV[api.role].map(([id, label]) => `<button type="button" data-go="${id}"><span class="nav-dot" aria-hidden="true"></span>${label}</button>`).join('')
       + `<a class="p-back" href="index.html">← Back to the site</a>`;
     nav.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) location.hash = b.dataset.go; });
+    main.addEventListener('click', e => { const b = e.target.closest('[data-pay]'); if (b && payIndex[b.dataset.pay]) startPayment(payIndex[b.dataset.pay], b); });
     addEventListener('hashchange', route);
     route();
   }
@@ -226,7 +263,7 @@
     paint = html => { if (token === renderToken) main.innerHTML = html; return token === renderToken; };
     main.innerHTML = '<div class="skeleton"></div>';
     const fn = PANELS[api.role][id];
-    Promise.resolve().then(fn).then(() => { if (token === renderToken) main.focus({ preventScroll: true }); })
+    Promise.resolve().then(fn).then(() => { if (token === renderToken && !main.contains(document.activeElement)) main.focus({ preventScroll: true }); })
       .catch(err => {
         if (token !== renderToken) return;
         console.error(err);
@@ -243,9 +280,85 @@
     return ups.length ? `<ol class="timeline">${ups.map(u => `<li><time datetime="${esc(u.created_at)}">${fmtDate(u.created_at)}</time>${esc(u.note)}</li>`).join('')}</ol>` : '<p class="meta">No updates yet.</p>';
   };
 
+  /* ---------------- payments (both roles) ---------------- */
+  let payIndex = {};
+  const loadPayments = async () => {
+    let rows;
+    try { rows = await api.payments(); }
+    catch (err) {
+      // the payments table only exists once the updated supabase/schema.sql has been run
+      if (/payments/i.test(err.message || '') && /(schema cache|does not exist|not find)/i.test(err.message || '')) throw new Error('Payments aren\'t switched on yet.');
+      throw err;
+    }
+    payIndex = {}; rows.forEach(r => { payIndex[r.id] = r; });
+    return rows;
+  };
+  const paymentsOrNone = () => loadPayments().catch(err => { console.warn('Payments unavailable:', err.message); return []; });
+  const payButton = r => r.status === 'due' && api.role === 'client' ? `<button class="btn btn-neon btn-sm" type="button" data-pay="${r.id}">Pay ${inr(r.amount)}</button>` : '';
+  const payDetail = r => r.status === 'paid'
+    ? `Paid ${fmtDate(r.paid_at)}${r.method ? ' · ' + esc(METHOD[r.method] || r.method) : ''}${r.razorpay_payment_id ? ` · <span class="mono">${esc(r.razorpay_payment_id)}</span>` : ''}`
+    : r.status === 'due' ? `Requested ${fmtDate(r.created_at)}` : `Cancelled · requested ${fmtDate(r.created_at)}`;
+  const payRow = (r, extra = '') => `
+    <li class="pay-row ${esc(r.status)}">
+      <div class="pay-what"><b>${esc(r.description)}</b><span class="meta">${r.projects && api.role === 'admin' ? `${esc(r.projects.title)} · ${esc(r.projects.client_email)} · ` : r.projects && extra !== 'inproject' ? `${esc(r.projects.title)} · ` : ''}${payDetail(r)}</span></div>
+      <b class="pay-amt">${inr(r.status === 'paid' ? (r.amount_paid || r.amount) : r.amount)}</b>
+      ${statusPill(r.status)}
+      ${payButton(r)}${extra && extra !== 'inproject' ? extra : ''}
+    </li>`;
+  const payList = (rows, inProject) => rows.length ? `<ul class="pay-list">${rows.map(r => payRow(r, inProject ? 'inproject' : '')).join('')}</ul>` : '';
+
+  let rzLoading = null;
+  const loadCheckout = () => window.Razorpay ? Promise.resolve() : (rzLoading = rzLoading || new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    s.onload = resolve;
+    s.onerror = () => { rzLoading = null; reject(new Error('Could not load the payment window. Check your connection and try again.')); };
+    document.head.appendChild(s);
+  }));
+
+  async function startPayment(row, btn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      if (api.demo) {
+        await api.payDemo(row.id);
+        toast(`Demo: ${inr(row.amount)} marked paid. On the live site this opens Razorpay.`);
+        route(); return;
+      }
+      const order = await api.createOrder(row.id);
+      await loadCheckout();
+      await new Promise(resolve => {
+        const rz = new window.Razorpay({
+          key: order.key_id,
+          order_id: order.order_id,
+          amount: order.amount,
+          currency: order.currency,
+          name: S.name || 'Payment',
+          description: row.description,
+          image: new URL(S.avatar || 'img/favicon.svg', location.href).href,
+          prefill: { name: api.me.full_name || '', email: api.me.email || '', contact: api.me.phone || '' },
+          notes: { payment_id: String(row.id) },
+          theme: { color: '#0b0a10' },
+          modal: { confirm_close: true, ondismiss: () => resolve() },
+          handler: async resp => {
+            try {
+              const r = await api.verifyPayment(resp);
+              toast(r && r.paid ? 'Payment received. Thank you!' : 'Payment is processing. This page will update once it clears.');
+            } catch (err) { toast('Your payment went through, but confirming it here failed. It will update shortly.', true); }
+            resolve(); route();
+          }
+        });
+        rz.on('payment.failed', r => toast((r && r.error && r.error.description) || 'The payment failed. You can try again.', true));
+        rz.open();
+      });
+    } catch (err) { toast(err.message || 'Could not start the payment.', true); }
+    finally { btn.disabled = false; }
+  }
+
   /* ---------------- panels: client ---------------- */
   async function clientOverview() {
-    const [enqs, projs] = await Promise.all([api.enquiries(), api.projects()]);
+    const [enqs, projs, pays] = await Promise.all([api.enquiries(), api.projects(), paymentsOrNone()]);
+    const due = pays.filter(r => r.status === 'due');
     const active = projs.filter(p => p.status !== 'delivered');
     const open = enqs.filter(e => ['new', 'reviewing'].includes(e.status));
     const latest = projs.flatMap(p => (p.project_updates || []).map(u => ({ ...u, title: p.title }))).sort(byNew)[0];
@@ -254,7 +367,9 @@
         <div class="kpi accent"><b>${active.length}</b><span>Active projects</span></div>
         <div class="kpi"><b>${open.length}</b><span>Open enquiries</span></div>
         <div class="kpi"><b>${projs.filter(p => p.status === 'delivered').length}</b><span>Delivered</span></div>
+        <div class="kpi money"><b>${inr(sumPaise(due))}</b><span>${due.length ? 'To pay' : 'Nothing to pay'}</span></div>
       </div>
+      ${due.length ? `<section class="card pay-due"><h2 class="card-h">Payment due <small>Card, UPI, netbanking or wallet</small></h2>${payList(due)}</section>` : ''}
       <div class="cols">
         <section class="card"><h2 class="card-h">Latest update ${latest ? `<small>${fmtDate(latest.created_at)}</small>` : ''}</h2>
           ${latest ? `<p><b>${esc(latest.title)}</b></p><p>${esc(latest.note)}</p>` : '<p class="meta">Updates from me will show up here.</p>'}</section>
@@ -267,7 +382,7 @@
   }
 
   async function clientProjects() {
-    const projs = await api.projects();
+    const [projs, pays] = await Promise.all([api.projects(), paymentsOrNone()]);
     paint(head('Work <em>progress</em>', 'Every update I post on your projects.') + (projs.length
       ? `<div class="stack">${projs.map(p => `
         <article class="card proj">
@@ -275,6 +390,7 @@
           <div class="proj-meta"><span>Due ${fmtDate(p.due_date)}</span><span>Started ${fmtDate(p.created_at)}</span></div>
           <div>${progressBar(p)}<p class="pct">${p.progress}% complete</p></div>
           ${updatesList(p)}
+          ${payList(pays.filter(r => r.project_id === p.id && r.status !== 'cancelled'), true)}
         </article>`).join('')}</div>`
       : emptyState('No projects yet. Once I accept one of your enquiries it shows up here.')));
   }
@@ -346,6 +462,19 @@
         location.hash = 'enquiries';
       } catch (err) { toast(err.message || 'Could not send.', true); btn.disabled = false; }
     });
+  }
+
+  async function clientPayments() {
+    const pays = await loadPayments();
+    const due = pays.filter(r => r.status === 'due'), paid = pays.filter(r => r.status === 'paid');
+    paint(head('Your <em>payments</em>', 'Pay securely by card, UPI, netbanking or wallet through Razorpay. Your card and bank details never reach this site.') + `
+      <div class="kpis">
+        <div class="kpi money${due.length ? ' accent' : ''}"><b>${inr(sumPaise(due))}</b><span>To pay</span></div>
+        <div class="kpi money"><b>${inr(sumPaise(paid))}</b><span>Paid so far</span></div>
+      </div>
+      <section class="card"><h2 class="card-h">Due now</h2>${due.length ? payList(due) : '<p class="meta">Nothing to pay right now. Payment requests for your projects appear here.</p>'}</section>
+      <section class="card" style="margin-top:14px"><h2 class="card-h">History</h2>${pays.filter(r => r.status !== 'due').length ? payList(pays.filter(r => r.status !== 'due')) : '<p class="meta">No payments yet.</p>'}</section>
+      <p class="meta pay-legal">Refunds and cancellations follow the <a href="refunds.html">refund policy</a>. Questions about a payment? <a href="#messages">Message me</a>.</p>`);
   }
 
   /* ---------------- chat (both roles) ---------------- */
@@ -494,7 +623,12 @@
   }
 
   async function adminProjects() {
-    const projs = await api.projects();
+    const [projs, pays] = await Promise.all([api.projects(), paymentsOrNone()]);
+    const paySummary = p => {
+      const mine = pays.filter(r => r.project_id === p.id);
+      const paid = mine.filter(r => r.status === 'paid'), due = mine.filter(r => r.status === 'due');
+      return `<p class="meta pay-sum">Payments: <b>${inr(sumPaise(paid))}</b> received · <b>${inr(sumPaise(due))}</b> due · <a href="#payments" data-req="${p.id}">Request a payment</a></p>`;
+    };
     const statuses = ['planning', 'in_progress', 'review', 'delivered', 'paused'];
     if (!paint(head('Client <em>projects</em>', 'Move the slider, post an update: your client sees it straight away.') + (projs.length
       ? `<div class="stack" id="projList">${projs.map(p => `
@@ -502,6 +636,7 @@
           <div class="card-h"><span>${esc(p.title)}</span>${statusPill(p.status)}</div>
           <div class="proj-meta"><span>${esc(p.client_email)}</span><span>Due ${fmtDate(p.due_date)}</span></div>
           <div>${progressBar(p)}<p class="pct">${p.progress}% complete</p></div>
+          ${paySummary(p)}
           ${updatesList(p)}
           <form class="edit" data-form="save">
             <div class="field"><label for="pr-${p.id}">Progress</label><div class="range"><input id="pr-${p.id}" name="progress" type="range" min="0" max="100" step="5" value="${p.progress}"><output>${p.progress}%</output></div></div>
@@ -512,6 +647,7 @@
         </article>`).join('')}</div>`
       : emptyState('No projects yet. Accept an enquiry to create one.', '<br><a class="btn btn-neon btn-sm" href="#enquiries">Open enquiries</a>')))) return;
     const listEl = $('#projList'); if (!listEl) return;
+    listEl.addEventListener('click', e => { const a = e.target.closest('[data-req]'); if (a) reqProject = a.dataset.req; });
     listEl.addEventListener('input', e => { if (e.target.type === 'range') e.target.nextElementSibling.textContent = e.target.value + '%'; });
     listEl.addEventListener('submit', async e => {
       e.preventDefault();
@@ -528,6 +664,66 @@
         }
         adminProjects();
       } catch (err) { toast(err.message || 'That didn\'t work.', true); btn.disabled = false; }
+    });
+  }
+
+  let reqProject = '';
+  async function adminPayments() {
+    const [projs, pays] = await Promise.all([api.projects(), loadPayments()]);
+    const paid = pays.filter(r => r.status === 'paid'), due = pays.filter(r => r.status === 'due');
+    const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
+    const thisMonth = paid.filter(r => r.paid_at && new Date(r.paid_at) >= monthStart);
+    const actions = r => r.status === 'due'
+      ? `<span class="pay-acts"><button class="btn btn-line btn-sm" type="button" data-pact="offline" data-id="${r.id}">Mark paid by hand</button><button class="btn btn-danger btn-sm" type="button" data-pact="cancel" data-id="${r.id}">Cancel</button></span>`
+      : r.status === 'cancelled' ? `<span class="pay-acts"><button class="btn btn-line btn-sm" type="button" data-pact="reopen" data-id="${r.id}">Reopen</button><button class="btn btn-danger btn-sm" type="button" data-pact="delete" data-id="${r.id}">Delete</button></span>` : '';
+    const pre = reqProject; reqProject = '';
+    if (!paint(head('Client <em>payments</em>', 'Ask for a payment on a project. Your client pays from their dashboard by card, UPI, netbanking or wallet, and Razorpay sends the money to your bank account.') + `
+      <div class="kpis">
+        <div class="kpi money accent"><b>${inr(sumPaise(paid))}</b><span>Received in total</span></div>
+        <div class="kpi money"><b>${inr(sumPaise(thisMonth))}</b><span>Received this month</span></div>
+        <div class="kpi money"><b>${inr(sumPaise(due))}</b><span>Waiting to be paid</span></div>
+      </div>
+      ${projs.length ? `<form class="card pay-form" id="payForm">
+        <h2 class="card-h">Request a payment</h2>
+        <div class="field"><label for="pf-proj">Project</label><select id="pf-proj" name="project_id" required>${projs.map(p => `<option value="${p.id}"${String(p.id) === pre ? ' selected' : ''}>${esc(p.title)} · ${esc(p.client_email)}</option>`).join('')}</select></div>
+        <div class="field"><label for="pf-desc">What it's for</label><input id="pf-desc" name="description" maxlength="160" required placeholder="e.g. Advance (50%)"></div>
+        <div class="field"><label for="pf-amt">Amount (₹)</label><input id="pf-amt" name="amount" type="number" inputmode="decimal" min="1" max="500000" step="0.01" required placeholder="5000"></div>
+        <button class="btn btn-neon btn-sm" type="submit">Send request</button>
+      </form>` : emptyState('Accept an enquiry first. Payments are requested on a project.', '<br><a class="btn btn-neon btn-sm" href="#enquiries">Open enquiries</a>')}
+      <section class="card" style="margin-top:14px"><h2 class="card-h">All payments <small>${pays.length} total</small></h2>
+        ${pays.length ? `<ul class="pay-list" id="payRows">${pays.map(r => payRow(r, actions(r))).join('')}</ul>` : '<p class="meta">No payment requests yet.</p>'}
+      </section>`)) return;
+    const form = $('#payForm');
+    if (form) {
+      if (pre) $('#pf-desc').focus();
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const fd = new FormData(form), btn = $('button[type="submit"]', form);
+        const rupees = Number(fd.get('amount'));
+        if (!(rupees >= 1 && rupees <= 500000)) { toast('Enter an amount between ₹1 and ₹5,00,000.', true); return; }
+        btn.disabled = true;
+        try {
+          await api.createPayment({ project_id: Number(fd.get('project_id')), description: String(fd.get('description')).trim(), amount: Math.round(rupees * 100) });
+          toast('Payment request sent. Your client can pay it from their dashboard.');
+          adminPayments();
+        } catch (err) { toast(err.message || 'Could not create the request.', true); btn.disabled = false; }
+      });
+    }
+    const rowsEl = $('#payRows');
+    if (rowsEl) rowsEl.addEventListener('click', async e => {
+      const b = e.target.closest('[data-pact]'); if (!b) return;
+      const r = pays.find(x => String(x.id) === b.dataset.id); if (!r) return;
+      const act = b.dataset.pact;
+      if (act === 'offline' && !confirm(`Mark "${r.description}" (${inr(r.amount)}) as paid outside Razorpay, e.g. cash or bank transfer?`)) return;
+      if (act === 'delete' && !confirm(`Delete the cancelled request "${r.description}"? This can't be undone.`)) return;
+      b.disabled = true;
+      try {
+        if (act === 'offline') { await api.updatePayment(r.id, { status: 'paid', method: 'offline' }); toast('Marked paid.'); }
+        else if (act === 'cancel') { await api.updatePayment(r.id, { status: 'cancelled' }); toast('Request cancelled.'); }
+        else if (act === 'reopen') { await api.updatePayment(r.id, { status: 'due' }); toast('Request reopened.'); }
+        else if (act === 'delete') { await api.deletePayment(r.id); toast('Request deleted.'); }
+        adminPayments();
+      } catch (err) { toast(err.message || 'That didn\'t work.', true); b.disabled = false; }
     });
   }
 
@@ -552,8 +748,8 @@
   }
 
   const PANELS = {
-    client: { overview: clientOverview, projects: clientProjects, enquiries: clientEnquiries, estimator: clientEstimator, messages: clientMessages, profile: profilePanel },
-    admin: { overview: adminOverview, enquiries: adminEnquiries, projects: adminProjects, messages: adminMessages, profile: profilePanel }
+    client: { overview: clientOverview, projects: clientProjects, payments: clientPayments, enquiries: clientEnquiries, estimator: clientEstimator, messages: clientMessages, profile: profilePanel },
+    admin: { overview: adminOverview, enquiries: adminEnquiries, projects: adminProjects, payments: adminPayments, messages: adminMessages, profile: profilePanel }
   };
 
   /* ---------------- boot ---------------- */

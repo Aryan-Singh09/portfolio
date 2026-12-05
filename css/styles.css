@@ -353,7 +353,7 @@ body.menu-open .menu{clip-path:inset(0 0 0 0);visibility:visible;transition:clip
 .footer{position:relative;border-top:1px solid var(--line);overflow-x:clip}
 .footer-top{display:flex;justify-content:space-between;gap:48px;flex-wrap:wrap;padding:96px var(--pad) 40px}
 .footer-line{font-size:clamp(30px,2.8vw,42px);line-height:1.1;max-width:380px;margin-bottom:28px}
-.footer-cols{display:grid;grid-template-columns:repeat(3,auto);gap:clamp(32px,5vw,80px)}
+.footer-cols{display:grid;grid-template-columns:repeat(4,auto);gap:clamp(28px,4vw,72px)}
 .footer-cols>div{display:flex;flex-direction:column;gap:10px;font-size:15px}
 .footer-cols [data-socials]{display:contents}
 .footer-cols a{transition:color .3s}

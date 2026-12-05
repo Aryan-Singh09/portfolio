@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing | Aryan Singh</title>
+<meta name="description" content="Starting prices for what I build. Every project gets a written quote before work starts.">
+<link rel="canonical" href="https://aryan-singh.pages.dev/pricing">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#050505">
+<script>(function(){try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})();</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Instrument+Serif:ital@0;1&family=Mynerve&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/legal.css">
+</head>
+<body>
+<header class="lg-top">
+  <a class="lg-brand" href="index.html"><span class="lg-mark">A</span>Aryan Singh</a>
+  <a class="lg-back" href="index.html">← Back to the site</a>
+</header>
+<nav class="lg-nav" aria-label="Policies"><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="refunds.html">Refunds</a><a href="delivery.html">Delivery</a><a href="pricing.html" aria-current="page">Pricing</a><a href="contact.html">Contact</a></nav>
+<main class="lg-doc">
+  <p class="lg-note">clear numbers</p>
+  <h1>Pricing &amp; <em>services</em></h1>
+  <p class="lg-updated">Last updated 5 December 2026</p>
+  <p class="lg-intro">Starting prices for what I build. Every project gets a written quote before work starts.</p>
+  <section>
+    <h2>Services</h2>
+    <div class="lg-table-wrap"><table class="lg-table" id="svcTable"><thead><tr><th scope="col">Service</th><th scope="col">Starting price</th><th scope="col">Each extra page or screen</th></tr></thead><tbody></tbody></table></div>
+    <noscript><p>Turn on JavaScript to see the price list, or email me for a quote.</p></noscript>
+  </section>
+  <section>
+    <h2>Add-ons</h2>
+    <div class="lg-table-wrap"><table class="lg-table" id="addonTable"><thead><tr><th scope="col">Add-on</th><th scope="col">Price</th></tr></thead><tbody></tbody></table></div>
+    <p id="rushNote"></p>
+  </section>
+  <section>
+    <h2>How pricing works</h2>
+    <p>All prices are in Indian rupees (INR). They're starting prices: the final price depends on the scope we agree, and you get it in writing before any work starts. Signed-in clients can also use the cost estimator in the client area.</p>
+    <p>Payments are made in the client area through Razorpay by card, UPI, netbanking or wallet. See the <a href="refunds.html">refund policy</a> for cancellations.</p>
+  </section>
+</main>
+<footer class="lg-foot">
+  <span>© 2026 Aryan Singh</span>
+  <span class="lg-foot-links"><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="refunds.html">Refunds</a><a href="delivery.html">Delivery</a><a href="pricing.html" aria-current="page">Pricing</a><a href="contact.html">Contact</a></span>
+</footer>
+<script src="js/content.js"></script>
+<script>
+(function () {
+  var P = (window.SITE && window.SITE.pricing) || {};
+  var inr = function (n) { return '₹' + Number(n).toLocaleString('en-IN'); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  document.querySelector('#svcTable tbody').innerHTML = (P.services || []).map(function (s) {
+    return '<tr><td>' + esc(s.name) + '</td><td>' + inr(s.base) + '</td><td>' + ((s.maxPages || 1) > 1 && s.perPage ? '+' + inr(s.perPage) + ' (up to ' + s.maxPages + ')' : 'Single page') + '</td></tr>';
+  }).join('');
+  document.querySelector('#addonTable tbody').innerHTML = (P.addons || []).map(function (a) {
+    return '<tr><td>' + esc(a.name) + '</td><td>+' + inr(a.price) + '</td></tr>';
+  }).join('');
+  if (P.rush) document.getElementById('rushNote').textContent = 'Deadlines under two weeks add ' + Math.round(P.rush * 100) + '% to the price.';
+})();
+</script>
+</body>
+</html>
