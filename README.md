@@ -86,12 +86,12 @@ To go live:
 
 ## 3. Publish (Cloudflare Pages)
 
-The site is live at **https://aryan-singh.pages.dev**, on the Cloudflare Pages project `aryan-singh`. There's no build step. Only the website files are uploaded: `index.html`, `dashboard.html`, `_headers`, `css/`, `js/` and `img/`.
+The site is live at **https://aryan-singh.pages.dev**, on the Cloudflare Pages project `aryan-singh`. There's no build step. Only the website files are uploaded: `index.html`, `dashboard.html`, `404.html`, `_headers`, `css/`, `js/` and `img/`.
 
 To publish changes, run this from the folder that contains `portfolio/`:
 
 ```bash
-rm -rf site && mkdir site && rsync -a --exclude .DS_Store --exclude .gitkeep portfolio/{index.html,dashboard.html,_headers,css,js,img} site/
+rm -rf site && mkdir site && rsync -a --exclude .DS_Store --exclude .gitkeep portfolio/{index.html,dashboard.html,404.html,_headers,css,js,img} site/
 npx wrangler@4.171.0 pages deploy site --project-name aryan-singh --branch main
 ```
 
