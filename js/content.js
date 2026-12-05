@@ -13,7 +13,7 @@ window.SITE = {
   name: "Aryan Singh",               // full name, used in the title, footer and stickers
   initial: "A",                      // one letter for the logo square
   role: "Student developer",
-  city: "Kolkata & Jaipur",
+  city: "Kolkata",
   email: "aryan0905singh@gmail.com",
   availability: "Open to projects, internships & hackathon teams",
 
@@ -159,7 +159,7 @@ window.SITE = {
   /* footer stickers */
   stickers: {
     badge: "Inter-school\ncoding winner",
-    made: "Made in Kolkata & Jaipur",
+    made: "Made in Kolkata",
     photo: "img/aryan-mirror.jpg"   // the small portrait card on the right; leave empty to show your initial
   }
 };
