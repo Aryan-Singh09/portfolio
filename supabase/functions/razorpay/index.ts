@@ -37,7 +37,21 @@ const PUBLIC_KEY = supabaseKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY')
 // Only your own site may call this from a browser. (Razorpay's webhook isn't a browser and sends no Origin.)
 const ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') || 'https://aryan-singh.pages.dev')
   .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
-const MAX_BODY = 200_000; // characters; Razorpay's webhooks are a few thousand
+const MAX_BODY = 200_000; // bytes; Razorpay's webhooks are a few thousand
+
+// The request's text, or null if it's too big. An oversized request is still read to the end
+// (and thrown away), because answering before that leaves the sender's connection hanging.
+async function readBody(req: Request): Promise<string | null> {
+  if (!req.body) return '';
+  const decoder = new TextDecoder();
+  let text = '', size = 0;
+  for await (const chunk of req.body) {
+    size += chunk.byteLength;
+    if (size <= MAX_BODY) text += decoder.decode(chunk, { stream: true });
+    else text = '';
+  }
+  return size > MAX_BODY ? null : text + decoder.decode();
+}
 
 function corsFor(req: Request): Record<string, string> {
   const origin = req.headers.get('Origin') ?? '';
@@ -236,9 +250,8 @@ async function handle(req: Request): Promise<Response> {
   if (!KEY_ID || !KEY_SECRET || !SB_URL || !SECRET_KEY || !PUBLIC_KEY) {
     return json({ error: 'Payments are not set up yet.' }, 503);
   }
-  if (Number(req.headers.get('Content-Length') ?? 0) > MAX_BODY) return json({ error: 'Request too large.' }, 413);
-  const raw = await req.text();
-  if (raw.length > MAX_BODY) return json({ error: 'Request too large.' }, 413);
+  const raw = await readBody(req);
+  if (raw === null) return json({ error: 'Request too large.' }, 413);
 
   if (req.headers.has('x-razorpay-signature')) return await webhook(req, raw);
 
