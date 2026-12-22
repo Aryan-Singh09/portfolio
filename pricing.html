@@ -8,7 +8,7 @@
 <link rel="canonical" href="https://aryan-singh.pages.dev/pricing">
 <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#050505">
-<script>(function(){try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})();</script>
+<script src="js/theme.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Instrument+Serif:ital@0;1&family=Mynerve&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -46,19 +46,6 @@
   <span class="lg-foot-links"><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="refunds.html">Refunds</a><a href="delivery.html">Delivery</a><a href="pricing.html" aria-current="page">Pricing</a><a href="contact.html">Contact</a></span>
 </footer>
 <script src="js/content.js"></script>
-<script>
-(function () {
-  var P = (window.SITE && window.SITE.pricing) || {};
-  var inr = function (n) { return '₹' + Number(n).toLocaleString('en-IN'); };
-  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
-  document.querySelector('#svcTable tbody').innerHTML = (P.services || []).map(function (s) {
-    return '<tr><td>' + esc(s.name) + '</td><td>' + inr(s.base) + '</td><td>' + ((s.maxPages || 1) > 1 && s.perPage ? '+' + inr(s.perPage) + ' (up to ' + s.maxPages + ')' : 'Single page') + '</td></tr>';
-  }).join('');
-  document.querySelector('#addonTable tbody').innerHTML = (P.addons || []).map(function (a) {
-    return '<tr><td>' + esc(a.name) + '</td><td>+' + inr(a.price) + '</td></tr>';
-  }).join('');
-  if (P.rush) document.getElementById('rushNote').textContent = 'Deadlines under two weeks add ' + Math.round(P.rush * 100) + '% to the price.';
-})();
-</script>
+<script src="js/prices.js"></script>
 </body>
 </html>

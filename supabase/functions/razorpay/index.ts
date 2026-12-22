@@ -13,8 +13,10 @@
 //   RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
 // Deploy with JWT verification OFF (the function checks sign-ins itself,
 // and Razorpay's webhook has no Supabase sign-in). See README → Payments.
+// Optional secret: ALLOWED_ORIGINS, a comma-separated list, if the site moves to
+// another address, e.g. "https://example.com,https://www.example.com".
 
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.120.0'; // exact version, so it only changes when you change it
 
 const KEY_ID = Deno.env.get('RAZORPAY_KEY_ID') ?? '';
 const KEY_SECRET = Deno.env.get('RAZORPAY_KEY_SECRET') ?? '';
@@ -32,13 +34,31 @@ function supabaseKey(jsonVar: string, legacyVar: string): string {
 const SECRET_KEY = supabaseKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY');
 const PUBLIC_KEY = supabaseKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY');
 
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+// Only your own site may call this from a browser. (Razorpay's webhook isn't a browser and sends no Origin.)
+const ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') || 'https://aryan-singh.pages.dev')
+  .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
+const MAX_BODY = 200_000; // characters; Razorpay's webhooks are a few thousand
+
+function corsFor(req: Request): Record<string, string> {
+  const origin = req.headers.get('Origin') ?? '';
+  if (!ORIGINS.includes(origin)) return { Vary: 'Origin' };
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Headers': req.headers.get('Access-Control-Request-Headers')
+      ?? 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Max-Age': '3600',
+    Vary: 'Origin, Access-Control-Request-Headers',
+  };
+}
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+  });
+
+// A payment in the same Razorpay account that this site didn't ask for: nothing to do, and not a fault.
+class NotOurs extends Error {}
 
 const noSession = { auth: { persistSession: false, autoRefreshToken: false } };
 const db = createClient(SB_URL, SECRET_KEY, noSession); // bypasses row-level security: server use only
@@ -83,13 +103,32 @@ async function caller(req: Request) {
   return { user: data.user, db: asUser };
 }
 
+// Limits how often one person can call an action. The counting happens in the database
+// (hit_limit in schema.sql). If that can't be reached, let the person pay and log it.
+async function tooMany(bucket: string, userId: string, max: number, seconds: number): Promise<boolean> {
+  const { data, error } = await db.rpc('hit_limit', { p_bucket: bucket, p_who: userId, p_max: max, p_seconds: seconds });
+  if (error) { console.error('Rate limit check failed. Has the latest schema.sql been run?', error); return false; }
+  return data === true;
+}
+const slowDown = () => json({ error: 'Too many attempts. Please wait a few minutes and try again.' }, 429);
+
 // ---------- mark a payment paid, trusting only Razorpay's API ----------
 async function settle(razorpayPaymentId: string) {
   let pay = await razorpay(`/payments/${encodeURIComponent(razorpayPaymentId)}`);
-  if (!pay.order_id) throw new Error('This payment is not linked to an order.');
+  if (!pay.order_id) throw new NotOurs('This payment is not linked to an order.');
   const order = await razorpay(`/orders/${encodeURIComponent(pay.order_id)}`);
   const rowId = Number(order?.notes?.payment_id);
-  if (!rowId) throw new Error('This order was not created by this site.');
+  if (!Number.isInteger(rowId) || rowId <= 0) throw new NotOurs('This order was not created by this site.');
+
+  // The money has to match what was asked for. An order made before a request was changed
+  // would otherwise settle the new amount with the old one.
+  const { data: asked, error: askedError } = await db.from('payments').select('amount').eq('id', rowId).maybeSingle();
+  if (askedError) throw askedError;
+  if (!asked) throw new NotOurs(`Payment ${rowId} no longer exists on this site.`);
+  if (order.currency !== 'INR' || pay.currency !== 'INR' || order.amount !== asked.amount || pay.amount < order.amount) {
+    console.error(`Payment ${rowId} NOT marked paid: ${asked.amount} paise was asked for, but Razorpay payment ${pay.id} is for ${pay.amount} ${pay.currency}. Check it in Razorpay.`);
+    return { rowId, paid: false, status: 'amount_mismatch' };
+  }
 
   if (pay.status === 'authorized') { // capture it if the account is set to capture manually
     pay = await razorpay(`/payments/${encodeURIComponent(pay.id)}/capture`, {
@@ -127,7 +166,8 @@ async function createOrder(req: Request, body: Record<string, unknown>) {
   const who = await caller(req);
   if (!who) return json({ error: 'Please sign in again.' }, 401);
   const id = Number(body.payment_id);
-  if (!Number.isInteger(id) || id <= 0) return json({ error: 'Unknown payment.' }, 400);
+  if (!Number.isSafeInteger(id) || id <= 0) return json({ error: 'Unknown payment.' }, 400);
+  if (await tooMany('pay-order', who.user.id, 10, 600)) return slowDown();
 
   const { data: row, error } = await who.db.from('payments')
     .select('id, description, amount, status').eq('id', id).maybeSingle();
@@ -165,6 +205,7 @@ async function verify(req: Request, body: Record<string, unknown>) {
   const paymentId = String(body.razorpay_payment_id ?? '');
   const signature = String(body.razorpay_signature ?? '');
   if (!orderId || !paymentId || !signature) return json({ error: 'Missing payment details.' }, 400);
+  if (await tooMany('pay-verify', who.user.id, 30, 600)) return slowDown();
 
   const expected = await hmacHex(KEY_SECRET, `${orderId}|${paymentId}`);
   if (!sameText(expected, signature)) return json({ error: 'The payment signature did not match.' }, 400);
@@ -181,26 +222,45 @@ async function webhook(req: Request, raw: string) {
   const event = JSON.parse(raw);
   const pay = event?.payload?.payment?.entity;
   if (['payment.captured', 'payment.authorized', 'order.paid'].includes(event?.event) && pay?.id) {
-    await settle(pay.id);
+    try { await settle(pay.id); }
+    catch (err) {
+      if (!(err instanceof NotOurs)) throw err; // answered with a 500, so Razorpay tries again later
+      console.warn('Webhook ignored:', err.message);
+    }
   }
   return json({ ok: true });
 }
 
-Deno.serve(async req => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+async function handle(req: Request): Promise<Response> {
   if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
   if (!KEY_ID || !KEY_SECRET || !SB_URL || !SECRET_KEY || !PUBLIC_KEY) {
     return json({ error: 'Payments are not set up yet.' }, 503);
   }
+  if (Number(req.headers.get('Content-Length') ?? 0) > MAX_BODY) return json({ error: 'Request too large.' }, 413);
   const raw = await req.text();
-  try {
-    if (req.headers.has('x-razorpay-signature')) return await webhook(req, raw);
-    const body = JSON.parse(raw || '{}');
-    if (body.action === 'order') return await createOrder(req, body);
-    if (body.action === 'verify') return await verify(req, body);
-    return json({ error: 'Unknown action.' }, 400);
-  } catch (err) {
-    console.error(err);
-    return json({ error: err instanceof Error ? err.message : 'Something went wrong.' }, 500);
+  if (raw.length > MAX_BODY) return json({ error: 'Request too large.' }, 413);
+
+  if (req.headers.has('x-razorpay-signature')) return await webhook(req, raw);
+
+  const origin = req.headers.get('Origin');
+  if (origin && !ORIGINS.includes(origin)) return json({ error: 'Not allowed from this site.' }, 403);
+  let body: Record<string, unknown>;
+  try { body = JSON.parse(raw || '{}'); } catch { return json({ error: 'Invalid request.' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid request.' }, 400);
+  if (body.action === 'order') return await createOrder(req, body);
+  if (body.action === 'verify') return await verify(req, body);
+  return json({ error: 'Unknown action.' }, 400);
+}
+
+Deno.serve(async req => {
+  const cors = corsFor(req);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  let res: Response;
+  try { res = await handle(req); }
+  catch (err) {
+    console.error(err); // the details stay in Supabase → Edge Functions → Logs, never in the answer
+    res = json({ error: 'Something went wrong on our side. Please try again in a minute.' }, 500);
   }
+  for (const [name, value] of Object.entries(cors)) res.headers.set(name, value);
+  return res;
 });

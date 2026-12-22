@@ -226,6 +226,8 @@
     const g = $('#gate'); g.hidden = false;
     if (kind === 'signedout') {
       g.innerHTML = `<div class="gate-box"><p class="hand">welcome back</p><h1 class="p-h1">You're <em>signed out.</em></h1><p class="p-sub">Sign in to see your projects, enquiries and messages.</p><a class="btn btn-neon" href="index.html#signin">Sign in <svg class="ic"><use href="#i-arrow"/></svg></a><a class="text-btn" href="index.html">Back to the site</a></div>`;
+    } else if (kind === 'offline') {
+      g.innerHTML = `<div class="gate-box"><h1 class="p-h1">Can't <em>connect.</em></h1><p class="p-sub">The client area couldn't load. Check your connection, turn off any script blocker for this page, then reload.</p><a class="btn btn-neon" href="dashboard.html">Reload</a><a class="text-btn" href="index.html">Back to the site</a></div>`;
     } else {
       g.innerHTML = `<div class="gate-box"><h1 class="p-h1">Almost <em>there.</em></h1><p class="p-sub">You're signed in, but your profile couldn't be loaded. Check that <code>supabase/schema.sql</code> has been run, then sign out and in again.</p>${err ? `<p class="meta">${esc(err.message || err)}</p>` : ''}<button class="btn btn-neon" id="gateOut" type="button">Sign out</button></div>`;
       $('#gateOut').addEventListener('click', async () => { await SB.client.auth.signOut(); location.href = 'index.html'; });
@@ -756,8 +758,9 @@
   async function boot() {
     const params = new URLSearchParams(location.search);
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    const demo = !SB.configured || (params.has('demo') && local);
+    const demo = !SB.hasKeys || (params.has('demo') && local);   // never on the live site
     if (demo) { start(makeDemo(params.get('demo') === 'admin' ? 'admin' : 'client')); return; }
+    if (!SB.configured) { showGate('offline'); return; }
     const { data } = await SB.client.auth.getSession();
     const session = data && data.session;
     if (!session) { showGate('signedout'); return; }

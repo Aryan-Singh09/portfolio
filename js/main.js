@@ -435,7 +435,7 @@
       }
     } catch (err) {
       console.error(err);
-      setStatus(status, `That didn't send. Please try again, or email ${S.email || 'me'} directly.`, 'bad');
+      setStatus(status, err && err.code === 'PT429' ? err.message : `That didn't send. Please try again, or email ${S.email || 'me'} directly.`, 'bad');
     } finally { btn.disabled = false; }
   });
 
@@ -460,10 +460,12 @@
     if (/not authori[sz]ed/i.test(m)) return 'Account emails can\'t be sent to this address yet. Please email me instead.';
     if (/invalid login credentials/i.test(m)) return 'That email and password don\'t match.';
     if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you.';
+    if (/for security purposes|too many requests/i.test(m)) return 'Too many tries. Please wait a minute and try again.';
     if (/already (registered|exists)/i.test(m)) return 'There\'s already an account with this email. Sign in instead.';
     return m || 'Something went wrong. Please try again.';
   };
   const notLive = () => {
+    if (SB.hasKeys) { setStatus(sStatus, 'Sign-in couldn\'t load. Check your connection and reload the page.', 'bad'); return; }
     sStatus.innerHTML = 'Client accounts aren\'t switched on yet. <a href="dashboard.html?demo=client" class="text-btn">Preview the dashboard demo</a>';
     sStatus.className = 'form-status wide';
   };

@@ -15,6 +15,9 @@ js/config.js        Supabase + Formspree keys, currency
 js/supa.js          shared Supabase client
 js/main.js          renders content.js, all interactions and motion
 js/portal.js        sign-in, dashboards, chat, cost estimator, payments
+js/theme.js         applies the saved light/dark choice before the page draws
+js/prices.js        fills the tables on pricing.html
+_headers            security headers, including which sites scripts may load from
 supabase/schema.sql database tables and access rules
 supabase/functions/razorpay/index.ts
                     server function that talks to Razorpay
@@ -103,7 +106,7 @@ npx wrangler@4.171.0 pages deploy site --project-name aryan-singh --branch main
 ```
 
 - **First time on a computer:** run `npx wrangler@4.171.0 login` once to sign in to Cloudflare.
-- **`_headers`:** adds standard browser security headers and keeps the client area out of search results.
+- **`_headers`:** adds the browser security headers and keeps the client area out of search results. See section 6 before you add a script, a library or an image from another site.
 - **Supabase:** in **Authentication → URL Configuration**, set *Site URL* to `https://aryan-singh.pages.dev` and add `https://aryan-singh.pages.dev/**` to *Redirect URLs*.
 - **Clean links:** Cloudflare serves `dashboard.html` at `/dashboard`.
 
@@ -130,6 +133,7 @@ Clients pay you from their dashboard by card, UPI, netbanking or wallet. Razorpa
    - `RAZORPAY_KEY_ID`: the Key ID (`rzp_test_…`)
    - `RAZORPAY_KEY_SECRET`: the Key Secret
    - `RAZORPAY_WEBHOOK_SECRET`: a long random password you make up, used again in step 6
+   - `ALLOWED_ORIGINS`: only if the site moves to another address, e.g. `https://example.com`. Without it, only https://aryan-singh.pages.dev can use the function from a browser.
 6. **Webhook.** In Razorpay, go to **Account & Settings → Webhooks → Add new webhook**:
    - URL: `https://mfajpamytpruqipnygnv.supabase.co/functions/v1/razorpay`
    - Secret: the same `RAZORPAY_WEBHOOK_SECRET`
@@ -166,6 +170,36 @@ To get listed faster and see how people find you:
 
 A new site usually appears within a few days to a couple of weeks. Searching your name finds it fastest when other places link to it: put the link on your GitHub profile, LinkedIn and Instagram bio. When you change a page, update its `<lastmod>` date in `sitemap.xml`.
 
+## 6. Security
+
+**What protects the site**
+
+- **Database rules** (`supabase/schema.sql`): each client can read only their own rows. Only the admin can change projects, statuses and payments. This holds even if someone edits the page's code in their browser, because the database checks every request.
+- **Spam limits** (also in `schema.sql`): 5 enquiries an hour per connection and per email address, 60 an hour in total, and 20 chat messages a minute per client. To change them, edit the numbers in `limit_enquiries` and `limit_messages` and run the file again.
+- **Passwords:** Supabase stores them hashed. The site never saves or logs them.
+- **Payments** (`supabase/functions/razorpay/index.ts`): the amount comes from the database, Razorpay confirms the money arrived, and the paid amount has to match.
+- **`_headers`:** the browser only runs scripts from the exact addresses listed there, so injected code is blocked.
+- **Library fingerprints:** each library `<script>` has an `integrity` value. If the file is ever tampered with, the browser refuses to run it.
+
+**Settings only you can change**
+
+1. **Supabase → Authentication → Sign In / Providers → Email:** set the minimum password length to 8 or more and keep **Confirm email** on.
+2. **Two-step verification:** turn it on for Supabase, Cloudflare, GitHub, Razorpay and the Gmail account behind them. Whoever gets into one of those accounts gets past everything above.
+
+**When you change the site**
+
+- **Update a library:** change its version in the HTML and in `_headers`, then replace its `integrity` value with the output of:
+
+  ```bash
+  curl -s https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js | openssl dgst -sha384 -binary | openssl base64 -A
+  ```
+
+  Put `sha384-` in front of it. Use files the package really contains: jsDelivr generates some `.min.js` files itself, and those can change.
+- **Add JavaScript:** put it in a file in `js/`. Scripts written inside a page are blocked.
+- **Add images:** put them in `img/`. Images from other sites are blocked.
+- **Change `schema.sql` or the payment function:** they only take effect once you run or deploy them in Supabase.
+- **Secrets:** never put the Supabase *secret* key or the Razorpay *Key Secret* in this folder. The *publishable* key in `config.js` is meant to be public.
+
 ## Credits
 
 - **Layout:** inspired by a student portfolio's dark layout.
@@ -173,7 +207,7 @@ A new site usually appears within a few days to a couple of weeks. Searching you
 - **No reused assets:** no text, images or branding from either source are used.
 - **Fonts:** Google Fonts (SIL Open Font License).
 - **Libraries** (from jsDelivr):
-  - GSAP 3.12.5 (GreenSock standard licence)
-  - Lenis 1.3.26 (MIT)
-  - Chart.js 4.4.1 (MIT)
-  - supabase-js 2.45.4 (MIT)
+  - GSAP 3.15.1 (GreenSock standard licence)
+  - Lenis 1.3.30 (MIT)
+  - Chart.js 4.6.2 (MIT)
+  - supabase-js 2.120.0 (MIT)

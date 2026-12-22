@@ -16,10 +16,11 @@ create table if not exists public.profiles (
 
 -- create a profile automatically when someone signs up
 create or replace function public.handle_new_user()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
 begin
+  -- the name comes from the sign-up request, so cut it to the length the form allows
   insert into public.profiles (id, email, full_name)
-  values (new.id, new.email, coalesce(new.raw_user_meta_data ->> 'full_name', ''))
+  values (new.id, new.email, left(coalesce(new.raw_user_meta_data ->> 'full_name', ''), 120))
   on conflict (id) do nothing;
   return new;
 end $$;
@@ -31,14 +32,15 @@ create trigger on_auth_user_created
 
 -- true when the signed-in user is the site admin (you)
 create or replace function public.is_admin()
-returns boolean language sql stable security definer set search_path = public as $$
+returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
 $$;
 
--- the signed-in user's email, lower-cased
+-- the signed-in user's email, lower-cased, and only once they have confirmed it.
+-- Clients see enquiries and projects by email, so an unconfirmed address must match nothing.
 create or replace function public.my_email()
-returns text language sql stable as $$
-  select lower(coalesce(auth.jwt() ->> 'email', ''));
+returns text language sql stable security definer set search_path = '' as $$
+  select lower(u.email) from auth.users u where u.id = auth.uid() and u.email_confirmed_at is not null;
 $$;
 
 -- ---------- enquiries: sent from the public form ----------
@@ -104,7 +106,7 @@ create table if not exists public.payments (
 
 -- stamp the time when a payment becomes paid (also when you mark one paid by hand)
 create or replace function public.stamp_paid_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = '' as $$
 begin
   if new.status = 'paid' and old.status is distinct from 'paid' and new.paid_at is null then
     new.paid_at := now();
@@ -117,12 +119,99 @@ create trigger payments_paid_at
   before update on public.payments
   for each row execute function public.stamp_paid_at();
 
+-- ---------- size and format limits, checked here because the page's own checks can be skipped ----------
+alter table public.profiles drop constraint if exists profiles_lengths;
+alter table public.profiles add constraint profiles_lengths check (
+  char_length(coalesce(full_name, '')) <= 120 and char_length(coalesce(organisation, '')) <= 160
+  and char_length(coalesce(phone, '')) <= 40) not valid;
+alter table public.enquiries drop constraint if exists enquiries_email_format;
+alter table public.enquiries add constraint enquiries_email_format
+  check (email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$') not valid;
+
 create index if not exists enquiries_email_idx on public.enquiries (lower(email));
 create index if not exists projects_client_idx on public.projects (client_id);
 create index if not exists projects_email_idx  on public.projects (lower(client_email));
 create index if not exists updates_project_idx on public.project_updates (project_id);
 create index if not exists messages_client_idx on public.messages (client_id, created_at);
 create index if not exists payments_project_idx on public.payments (project_id);
+
+-- =============================================================
+-- Rate limits: stop one person (or a bot) flooding the form, the chat or payments.
+-- Kept in a "private" schema, which the website's API can't reach.
+-- =============================================================
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+
+create table if not exists private.rate_hits (
+  id     bigint generated always as identity primary key,
+  bucket text not null,                      -- what is being limited, e.g. 'enquiry-ip'
+  who    text not null,                      -- a user id, or a hash of an email or IP address
+  at     timestamptz not null default now()
+);
+create index if not exists rate_hits_idx on private.rate_hits (bucket, who, at);
+create index if not exists rate_hits_at_idx on private.rate_hits (at);
+alter table private.rate_hits enable row level security;   -- no policies: nobody but these functions
+
+-- true when "who" has already used up p_max in the last p_window; otherwise counts this one
+create or replace function private.over_limit(p_bucket text, p_who text, p_max int, p_window interval)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare used int;
+begin
+  -- one at a time per person, so parallel requests can't slip past the count
+  perform pg_advisory_xact_lock(hashtextextended(p_bucket || ':' || p_who, 0));
+  delete from private.rate_hits where id in (
+    select id from private.rate_hits where at < now() - interval '1 day' limit 500 for update skip locked);
+  select count(*) into used from private.rate_hits
+    where bucket = p_bucket and who = p_who and at > now() - p_window;
+  if used >= p_max then return true; end if;
+  insert into private.rate_hits (bucket, who) values (p_bucket, p_who);
+  return false;
+end $$;
+
+-- the visitor's IP address, as reported by Supabase's own network (null in the SQL Editor)
+create or replace function private.caller_ip()
+returns text language sql stable set search_path = '' as $$
+  select coalesce(h ->> 'cf-connecting-ip', nullif(trim(split_part(h ->> 'x-forwarded-for', ',', 1)), ''))
+  from (select nullif(current_setting('request.headers', true), '')::json as h) s;
+$$;
+
+-- enquiries: 5 an hour per connection and per email address, 60 an hour in total
+create or replace function private.limit_enquiries()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare ip text := private.caller_ip();
+begin
+  if public.is_admin() then return new; end if;
+  if (ip is not null and private.over_limit('enquiry-ip', md5(ip), 5, interval '1 hour'))
+     or private.over_limit('enquiry-email', md5(lower(new.email)), 5, interval '1 hour')
+     or private.over_limit('enquiry-all', 'all', 60, interval '1 hour') then
+    raise sqlstate 'PT429' using message = 'Too many enquiries in a short time. Please try again in an hour.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists enquiries_limit on public.enquiries;
+create trigger enquiries_limit before insert on public.enquiries
+  for each row execute function private.limit_enquiries();
+
+-- chat: 20 messages a minute and 300 a day per client (no limit for you)
+create or replace function private.limit_messages()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if public.is_admin() then return new; end if;
+  if private.over_limit('message-min', new.sender_id::text, 20, interval '1 minute')
+     or private.over_limit('message-day', new.sender_id::text, 300, interval '1 day') then
+    raise sqlstate 'PT429' using message = 'You''re sending messages very quickly. Please wait a minute and try again.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists messages_limit on public.messages;
+create trigger messages_limit before insert on public.messages
+  for each row execute function private.limit_messages();
+
+-- used by the Razorpay server function only (see the grants below)
+create or replace function public.hit_limit(p_bucket text, p_who text, p_max int, p_seconds int)
+returns boolean language sql security definer set search_path = '' as $$
+  select private.over_limit(p_bucket, p_who, p_max, make_interval(secs => p_seconds));
+$$;
 
 -- =============================================================
 -- Row-level security: clients only ever see their own rows
@@ -142,12 +231,26 @@ grant usage on schema public to anon, authenticated;
 revoke all on public.profiles, public.enquiries, public.projects,
               public.project_updates, public.messages, public.payments from anon, authenticated;
 
-grant insert on public.enquiries to anon;                       -- the public enquiry form
+-- Only the columns the site really sends. Everything else (ids, dates, status on a
+-- new row, who sent it) is filled in by the database and can't be faked.
+grant insert (user_id, name, email, organisation, service, budget, deadline, details)
+  on public.enquiries to anon, authenticated;                    -- the public enquiry form
+grant select, delete on public.enquiries to authenticated;
+grant update (status) on public.enquiries to authenticated;
+
 grant select on public.profiles to authenticated;
 grant update (full_name, organisation, phone) on public.profiles to authenticated;  -- never role or email
-grant select, insert, update, delete on public.enquiries, public.projects,
-                                        public.project_updates to authenticated;
-grant select, insert on public.messages to authenticated;
+
+grant select, delete on public.projects to authenticated;
+grant insert (client_id, client_email, enquiry_id, title, due_date) on public.projects to authenticated;
+grant update (title, status, progress, due_date) on public.projects to authenticated;
+
+grant select, delete on public.project_updates to authenticated;
+grant insert (project_id, note) on public.project_updates to authenticated;
+
+grant select on public.messages to authenticated;
+grant insert (client_id, body) on public.messages to authenticated;                  -- never the sender or time
+
 grant select, delete on public.payments to authenticated;
 grant insert (project_id, description, amount) on public.payments to authenticated;   -- only you, see the policies
 grant update (description, amount, status, method) on public.payments to authenticated; -- never the Razorpay ids
@@ -156,7 +259,13 @@ grant update (description, amount, status, method) on public.payments to authent
 -- which acts as service_role: it reads payments and marks them paid
 grant usage on schema public to service_role;
 grant select, update on public.payments to service_role;
+
+-- Functions: Postgres lets everyone run new ones by default, so take that away first
+revoke execute on function public.is_admin(), public.my_email(), public.handle_new_user(),
+  public.stamp_paid_at(), public.hit_limit(text, text, int, int) from public, anon, authenticated;
+revoke execute on all functions in schema private from public, anon, authenticated;
 grant execute on function public.is_admin(), public.my_email() to authenticated;
+grant execute on function public.hit_limit(text, text, int, int) to service_role;
 
 -- profiles
 drop policy if exists "read own profile or admin" on public.profiles;
